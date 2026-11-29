@@ -2369,8 +2369,8 @@ async function renderHours() {
       <th>${t('date')}</th><th>${t('worker')}</th><th>${t('team')}</th><th>${t('site')}</th>
       <th>${t('start')}</th><th>${t('end')}</th><th>${t('lunch')}</th><th>${t('totalH')}</th><th>${t('note')}</th><th>${t('actions')}</th>
     </tr></thead><tbody>
-    ${hours.length === 0 ? `<tr><td colspan="10" style="text-align:center;padding:30px">${t('noData')}</td></tr>` :
-      hours.map(r => {
+    ${hoursCalendarRows(hours, f.month+'-01', nextMonthKey(f.month)+'-01').map(r => {
+        if (r.calendarBlank) return `<tr><td>${formatDate(r.datum)}<div style="font-size:11px;color:var(--text-muted)">${hoursWeekday(r.datum)}</div></td>${'<td>—</td>'.repeat(9)}</tr>`;
         const total = calcHours(r.zacetek, r.konec);
         const lunch = (r.malica_zacetek && r.malica_konec) ? `${(r.malica_zacetek||'').toString().slice(0,5)}-${(r.malica_konec||'').toString().slice(0,5)}` : '-';
         return `<tr>
@@ -3218,7 +3218,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") { window.add
 <script>
 // SYLAJ auto-update: checks the published GitHub Pages version while online.
 (() => {
-  const CURRENT_VERSION = '2026.11.29.2';
+  const CURRENT_VERSION = '2026.11.29.3';
   let offered = false;
   async function checkUpdate() {
     if (offered || !navigator.onLine || location.protocol !== 'https:') return;

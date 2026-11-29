@@ -961,7 +961,7 @@ async function loadHours(filters = {}) {
   if (filters.site && filters.site !== 'all') q = q.eq('gradbisce_id', filters.site);
 
   const { data, error } = await q;
-  if (error) { console.error(error); return []; }
+  if (error) { console.error(error); state.cache.hours=[]; throw error; }
   state.cache.hours = data || [];
   return state.cache.hours;
 }
@@ -2330,7 +2330,7 @@ async function renderHours() {
   const content = document.getElementById('content');
   content.innerHTML = `<div class="empty-state"><p>${t('loading')}</p></div>`;
   try { await Promise.all([loadTeams(), loadWorkers(true), loadSites()]); } catch(e) { content.textContent="Napaka: "+e.message; return; }
-  const hours = await loadHours(state.hoursFilter);
+  let hours; try { hours = await loadHours(state.hoursFilter); } catch(e) { content.textContent="Napaka: "+e.message; return; }
   const f = state.hoursFilter;
   let totalAll = 0;
   const teamTotals = {};
@@ -2439,7 +2439,8 @@ async function exportHoursYearExcel(){
   const records=await fetchHoursYear(year);
   const rows=[['Datum','Dan','Delavec','Ekipa','Gradbišče','Začetek','Konec','Malica od','Malica do','Ure','Opomba']];
   const monthMap=new Map();
-  for(const r of [...records].sort((a,b)=>String(a.datum).localeCompare(String(b.datum)) || Number(a.id)-Number(b.id))){
+  for(const r of hoursCalendarRows(records,year+'-01-01',(Number(year)+1)+'-01-01')){
+   if(r.calendarBlank){rows.push([r.datum,hoursWeekday(r.datum),...Array(9).fill('—')]);continue;}
    const w=hourName(state.cache.workers,r.delavec_id,'ime_priimek');
    const h=calcHours(r.zacetek,r.konec);
    rows.push([r.datum,hoursWeekday(r.datum),w,hourName(state.cache.teams,r.ekipa_id,'naziv'),hourName(state.cache.sites,r.gradbisce_id,'naziv'),r.zacetek||'',r.konec||'',r.malica_zacetek||'',r.malica_konec||'',h,r.opomba||'']);
@@ -2540,10 +2541,24 @@ async function deleteHour(id) {
   if (await softDeleteHour(id)) { alert(t('softDeleted')); renderHours(); }
 }
 
+function hoursCalendarRows(records, start, end) {
+  const byDate = new Map();
+  for (const r of records) {
+    if (!byDate.has(r.datum)) byDate.set(r.datum, []);
+    byDate.get(r.datum).push(r);
+  }
+  const result = [];
+  for (let d = new Date(start+'T12:00:00Z'); d < new Date(end+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+1)) {
+    const datum = d.toISOString().slice(0,10);
+    result.push(...(byDate.get(datum) || [{datum, calendarBlank:true}]));
+  }
+  return result;
+}
+
 function exportHoursExcel() {
   const hours = [...state.cache.hours].sort((a,b)=>String(a.datum).localeCompare(String(b.datum)) || Number(a.id)-Number(b.id));
-  if (!hours.length) { alert(t('noData')); return; }
-  const data = hours.map(r => ({
+  const month = state.hoursFilter.month;
+  const data = hoursCalendarRows(hours, month+'-01', nextMonthKey(month)+'-01').map(r => r.calendarBlank ? ({Datum:formatDate(r.datum),Dan:hoursWeekday(r.datum),Delavec:'—',Ekipa:'—',Gradbišče:'—',Začetek:'—',Konec:'—',Malica_zacetek:'—',Malica_konec:'—',Skupaj_ur:'—',Opomba:'—'}) : ({
     Datum: formatDate(r.datum),
     Dan: hoursWeekday(r.datum),
     Delavec: state.cache.workers.find(w => w.id == r.delavec_id)?.ime_priimek || r.delavec_id,
@@ -3203,7 +3218,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") { window.add
 <script>
 // SYLAJ auto-update: checks the published GitHub Pages version while online.
 (() => {
-  const CURRENT_VERSION = '2026.11.29.1';
+  const CURRENT_VERSION = '2026.11.29.2';
   let offered = false;
   async function checkUpdate() {
     if (offered || !navigator.onLine || location.protocol !== 'https:') return;

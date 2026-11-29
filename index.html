@@ -2374,7 +2374,7 @@ async function renderHours() {
         const total = calcHours(r.zacetek, r.konec);
         const lunch = (r.malica_zacetek && r.malica_konec) ? `${(r.malica_zacetek||'').toString().slice(0,5)}-${(r.malica_konec||'').toString().slice(0,5)}` : '-';
         return `<tr>
-          <td>${formatDate(r.datum)}</td><td>${workerName(r.delavec_id)}</td><td>${teamName(r.ekipa_id)}</td><td>${siteName(r.gradbisce_id)}</td>
+          <td>${formatDate(r.datum)}<div style="font-size:11px;color:var(--text-muted)">${hoursWeekday(r.datum)}</div></td><td>${workerName(r.delavec_id)}</td><td>${teamName(r.ekipa_id)}</td><td>${siteName(r.gradbisce_id)}</td>
           <td>${(r.zacetek||'').toString().slice(0,5)}</td><td>${(r.konec||'').toString().slice(0,5)}</td><td>${lunch}</td>
           <td><strong>${total.toFixed(2)}</strong></td><td>${r.opomba||''}</td>
           <td class="row-actions"><button onclick="editHour(${r.id})"><i class="fas fa-pen"></i></button>
@@ -2437,12 +2437,12 @@ async function exportHoursYearExcel(){
  const year=String(state.hoursFilter.month).slice(0,4);
  try{
   const records=await fetchHoursYear(year);
-  const rows=[['Datum','Delavec','Ekipa','Gradbišče','Začetek','Konec','Malica od','Malica do','Ure','Opomba']];
+  const rows=[['Datum','Dan','Delavec','Ekipa','Gradbišče','Začetek','Konec','Malica od','Malica do','Ure','Opomba']];
   const monthMap=new Map();
   for(const r of [...records].sort((a,b)=>String(a.datum).localeCompare(String(b.datum)) || Number(a.id)-Number(b.id))){
    const w=hourName(state.cache.workers,r.delavec_id,'ime_priimek');
    const h=calcHours(r.zacetek,r.konec);
-   rows.push([r.datum,w,hourName(state.cache.teams,r.ekipa_id,'naziv'),hourName(state.cache.sites,r.gradbisce_id,'naziv'),r.zacetek||'',r.konec||'',r.malica_zacetek||'',r.malica_konec||'',h,r.opomba||'']);
+   rows.push([r.datum,hoursWeekday(r.datum),w,hourName(state.cache.teams,r.ekipa_id,'naziv'),hourName(state.cache.sites,r.gradbisce_id,'naziv'),r.zacetek||'',r.konec||'',r.malica_zacetek||'',r.malica_konec||'',h,r.opomba||'']);
    const key=JSON.stringify([r.delavec_id,w]);if(!monthMap.has(key))monthMap.set(key,Array(12).fill(0));monthMap.get(key)[Number(r.datum.slice(5,7))-1]+=h;
   }
   const annual=[['Delavec',...Array.from({length:12},(_,i)=>year+'-'+String(i+1).padStart(2,'0')),'Skupaj']];
@@ -2463,6 +2463,14 @@ function generateMonthOptions(selected) {
     opts.push(`<option value="${val}" ${val===selected?'selected':''}>${label}</option>`);
   }
   return opts.join('');
+}
+
+function hoursWeekday(d) {
+  if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(String(d))) return '';
+  const date = new Date(String(d) + 'T12:00:00Z');
+  if (Number.isNaN(date.getTime())) return '';
+  const names = {sq:['E diel','E hënë','E martë','E mërkurë','E enjte','E premte','E shtunë'],sl:['Nedelja','Ponedeljek','Torek','Sreda','Četrtek','Petek','Sobota'],en:['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],de:['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag']};
+  return (names[currentLang] || names.sl)[date.getUTCDay()];
 }
 
 function formatDate(d) {
@@ -2537,6 +2545,7 @@ function exportHoursExcel() {
   if (!hours.length) { alert(t('noData')); return; }
   const data = hours.map(r => ({
     Datum: formatDate(r.datum),
+    Dan: hoursWeekday(r.datum),
     Delavec: state.cache.workers.find(w => w.id == r.delavec_id)?.ime_priimek || r.delavec_id,
     Ekipa: state.cache.teams.find(t => t.id == r.ekipa_id)?.naziv || r.ekipa_id,
     Gradbišče: state.cache.sites.find(s => s.id == r.gradbisce_id)?.naziv || '',
@@ -3194,7 +3203,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") { window.add
 <script>
 // SYLAJ auto-update: checks the published GitHub Pages version while online.
 (() => {
-  const CURRENT_VERSION = '2026.11.27.5';
+  const CURRENT_VERSION = '2026.11.29.1';
   let offered = false;
   async function checkUpdate() {
     if (offered || !navigator.onLine || location.protocol !== 'https:') return;

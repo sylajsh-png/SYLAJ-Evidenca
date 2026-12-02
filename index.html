@@ -1100,8 +1100,8 @@ function renderInvoices(){if(!isAdmin)return;
  <p><b>Postavke po stopnjah DDV</b></p><div id="invoice-lines"></div>
  <button class="action-btn" onclick="invoiceAddLine()">➕ Dodaj stopnjo / postavko</button>
  <div id="invoice-totals" style="margin-top:14px;padding:12px;border:1px solid #cbd5e1;border-radius:12px"></div>
- <p><b>📷 Kamera / 🖼️ Galerija</b></p><button type="button" class="action-btn" onclick="sylajOpenCamera(file=>{const dt=new DataTransfer();dt.items.add(file);invoicePreviewPhoto({files:dt.files});})">📷 Fotografiraj</button> <label class="action-btn" style="display:inline-block;cursor:pointer">🖼️ Galerija<input type="file" accept="image/*" style="display:none" onchange="invoicePreviewPhoto(this)"></label>
- <div id="invoice-photo-preview"></div>
+ <p><b>📷 Kamera / 🖼️ Galerija</b></p><button type="button" class="action-btn" onclick="sylajOpenCamera(file=>{const dt=new DataTransfer();dt.items.add(file);invoicePreviewPhoto({files:dt.files});},{document:true})">📷 Fotografiraj</button> <label class="action-btn" style="display:inline-block;cursor:pointer">🖼️ Galerija<input type="file" accept="image/*" style="display:none" onchange="invoicePreviewPhoto(this)"></label>
+ <button type="button" class="action-btn" onclick="invoiceLongScan()">📄 Skeniraj dolg račun</button><div id="invoice-photo-preview"></div>
  <button type="button" class="action-btn" id="invoice-ai-btn" disabled onclick="invoiceRecognizeAI()">🔎 Preberi račun (OCR)</button><details style="margin-top:10px"><summary>Prepoznano besedilo – preverjanje</summary><pre id="invoice-ocr-raw" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px"></pre></details>
  <p style="font-size:12px;color:#64748b;margin:8px 0">OCR bere besedilo neposredno v brskalniku (slovenščina + angleščina). Podatke preverite pred shranjevanjem; nejasna polja ostanejo prazna. Za prvi zagon je potreben internet.</p>
  <button class="action-btn" style="margin-top:16px;background:#0c4a86;color:white" onclick="invoiceSave()">💾 Shrani račun</button>
@@ -1118,93 +1118,32 @@ function invoiceAddLine(){invoiceLines.push({rate:'9.5',net:''});invoiceDrawLine
 function invoiceRemoveLine(i){if(invoiceLines.length===1)return;invoiceLines.splice(i,1);invoiceDrawLines();}
 function invoiceTotals(){let net=0,vat=0;const breakdown={};for(const l of invoiceLines){const base=invoiceNum(l.net),rate=Number(l.rate);const tax=Number.isFinite(rate)?Math.round((base*rate/100+Number.EPSILON)*100)/100:0;net+=base;vat+=tax;const key=l.rate;breakdown[key]=(breakdown[key]||0)+tax;}const el=document.getElementById('invoice-totals');if(!el)return;el.innerHTML=`<div>Osnova: <b>${invoiceMoney(net)}</b></div>${Object.entries(breakdown).map(([r,v])=>`<div>DDV ${invoiceEsc(r)}${Number.isFinite(Number(r))?' %':''}: ${invoiceMoney(v)}</div>`).join('')}<hr><div><b>Skupaj: ${invoiceMoney(net+vat)}</b></div>`;}
 let invoicePhotoFile=null;
-function invoicePreviewPhoto(input){const f=input.files?.[0];if(!f)return;if(!f.type.startsWith('image/')||f.size>10*1024*1024){alert('Izberite sliko do 10 MB.');return;}invoicePhotoFile=f;const el=document.getElementById('invoice-photo-preview');if(!el)return;const url=URL.createObjectURL(f);el.innerHTML='<img alt="Predogled računa" style="max-width:100%;max-height:250px;object-fit:contain;margin:10px 0"><p style="font-size:13px;color:#64748b">Fotografija pripravljena. Preverite podatke ali pritisnite Prepoznaj z AI.</p>';el.querySelector('img').src=url;const ai=document.getElementById('invoice-ai-btn');if(ai)ai.disabled=false;}
+let invoicePhotoUrl=null;
+function invoicePreviewPhoto(input){const f=input.files?.[0];if(!f)return;if(!f.type.startsWith('image/')||f.size>10*1024*1024){alert('Izberite sliko do 10 MB.');return;}invoicePhotoFile=f;const el=document.getElementById('invoice-photo-preview');if(!el)return;if(invoicePhotoUrl)URL.revokeObjectURL(invoicePhotoUrl);const url=invoicePhotoUrl=URL.createObjectURL(f);el.innerHTML='<img alt="Predogled računa" style="max-width:100%;max-height:250px;object-fit:contain;margin:10px 0"><p style="font-size:13px;color:#64748b">Fotografija pripravljena. Preverite podatke ali pritisnite Prepoznaj z AI.</p>';el.querySelector('img').src=url;const ai=document.getElementById('invoice-ai-btn');if(ai)ai.disabled=false;}
 function sylajInvoiceAmounts(raw){
  const lines=String(raw||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
- if(!String(raw||'').trim())return null;
-
- // Money regex – avoid matching dates like 09.11.2026
- const re=/(?<![\d.,])(?:\d{1,3}(?:[. ]\d{3})+|\d{1,5})[,.]\d{2}(?!\d)/g;
- const values=[];
- lines.forEach((line,i)=>{
-  // Skip pure date lines
-  if(/^\d{1,2}[.\/-]\d{1,2}[.\/-]20\d{2}/.test(line))return;
-  for(const m of line.matchAll(re)){
-   const rawNum=m[0];
-   // Skip if it looks like part of a date (e.g. 09.11)
-   if(/\d{1,2}[.\/-]\d{1,2}[.\/-]20\d{2}/.test(line) && rawNum.length<=5)continue;
-   const n=Number(rawNum.replace(/\s/g,'').replace(/\.(?=\d{3}(?:[,.]|$))/g,'').replace(',','.'));
-   if(n>0.01&&n<1000000)values.push({n,i,line:line});
-  }
- });
-
- const close=(a,b)=>Math.abs(a-b)<=0.05;
- // Accept 22%, 22,0%, 22.0%, 22 %
- const hasRate22=/(?:^|[^\d])22(?:[,.]0)?\s*%/m.test(raw);
- const hasRate95=/(?:^|[^\d])9[,.]5\s*%/m.test(raw);
- const hasRate5=/(?:^|[^\d])5(?:[,.]0)?\s*%/m.test(raw);
- const candidates=[];
-
- // === Priority 1: numbers on the same line as the tax rate (most reliable for noisy OCR) ===
- for(let i=0;i<lines.length;i++){
-  const line=lines[i];
-  if(!/(?:22(?:[,.]0)?\s*%|9[,.]5\s*%|stopnja|osnova|ddv|neto|bruto)/i.test(line))continue;
-  const row=values.filter(x=>x.i===i || x.i===i+1 || x.i===i-1);
-  if(row.length<2)continue;
-  const nums=[...new Set(row.map(x=>x.n))].sort((a,b)=>a-b);
-  for(const net of nums){
-   for(const vat of nums){
-    if(vat>=net)continue;
-    const gross=Math.round((net+vat)*100)/100;
-    if(!nums.some(u=>close(u,gross)))continue;
-    let rate=null;
-    if(hasRate22&&close(net*0.22,vat))rate=22;
-    else if(hasRate95&&close(net*0.095,vat))rate=9.5;
-    else if(hasRate5&&close(net*0.05,vat))rate=5;
-    if(rate)candidates.push({net,vat,gross,rate,score:95});
-   }
-  }
- }
-
- // === Priority 2: any arithmetic triple that matches a known rate ===
- for(const n of values)for(const v of values)for(const g of values){
-  if(n===v||n===g||v===g)continue;
-  if(!close(n.n+v.n,g.n))continue;
-  let rate=null;
-  if(hasRate22&&close(n.n*0.22,v.n))rate=22;
-  else if(hasRate95&&close(n.n*0.095,v.n))rate=9.5;
-  else if(hasRate5&&close(n.n*0.05,v.n))rate=5;
-  if(!rate)continue;
-  // Prefer when numbers are close together in the text
-  const dist=Math.abs(n.i-v.i)+Math.abs(v.i-g.i);
-  const score=50+(dist<=2?20:dist<=5?10:0);
-  candidates.push({net:n.n,vat:v.n,gross:g.n,rate,score});
- }
-
- // === Priority 3: look for "Bruto skupaj" / "Za plačilo" and back-calculate ===
- const grossRx=/(?:bruto\s*skupaj|za\s*pla[čc]ilo|skupaj\s*(?:z\s*ddv|v\s*eur)?|total)/i;
- for(const g of values){
-  if(!grossRx.test(g.line)&&!lines.slice(Math.max(0,g.i-1),g.i+1).some(l=>grossRx.test(l)))continue;
-  for(const v of values){
-   if(v===g||v.n>=g.n)continue;
-   const net=Math.round((g.n-v.n)*100)/100;
-   if(net<=0)continue;
-   let rate=null;
-   if(hasRate22&&close(net*0.22,v.n))rate=22;
-   else if(hasRate95&&close(net*0.095,v.n))rate=9.5;
-   else if(hasRate5&&close(net*0.05,v.n))rate=5;
-   if(rate)candidates.push({net,vat:v.n,gross:g.n,rate,score:80});
-  }
- }
-
- if(!candidates.length)return null;
- candidates.sort((a,b)=>b.score-a.score);
- const best=candidates[0];
- // Only reject if there is a clearly different high-scoring alternative
- const conflict=candidates.find(c=>c.score>=best.score-5&&(!close(c.net,best.net)||!close(c.vat,best.vat)));
- if(conflict&&best.score<70)return null;
- if(best.score<40)return null;
- return best;
+ const money=/(?<![\d.,])(?:\d{1,3}(?:[. ,]\d{3})+|\d+)[,.]\d{2}(?![\d.,]|\s*%)/g;
+ const nums=l=>[...l.replace(/\b\d{1,2}[.\/-]\d{1,2}[.\/-]20\d{2}\b/g,'').matchAll(money)].map(m=>{let v=m[0].replace(/\s/g,'');let i=Math.max(v.lastIndexOf('.'),v.lastIndexOf(','));return Number(v.slice(0,i).replace(/[.,]/g,'')+'.'+v.slice(i+1));}).filter(Number.isFinite);
+ const rateRx=/(?<![\d.,])(22|9[,.]5|5|0)(?:[,.]0{1,2})?\s*%/g;
+ const rates=[...new Set([...String(raw).matchAll(rateRx)].map(m=>Number(m[1].replace(',','.'))))];
+ const close=(a,b)=>Math.abs(a-b)<=0.011;
+ const round=n=>Math.round((n+Number.EPSILON)*100)/100;
+ const pick=rx=>{const out=[];lines.forEach((l,i)=>{if(!rx.test(l))return;let n=nums(l);if(!n.length&&lines[i+1]&&/^[\d., €]+$/.test(lines[i+1]))n=nums(lines[i+1]);if(n.length===1)out.push(n[0]);});return [...new Set(out)];};
+ const gross=pick(/^(?:za pla[čc]ilo|znesek za pla[čc]ilo|skupaj z ddv|bruto skupaj|skupaj za pla[čc]ilo|amount due|grand total|total incl|za platiti)\b/i);
+ const net=pick(/^(?:dav[čc]na osnova|osnova(?: brez ddv)?|skupaj brez ddv|neto(?: skupaj)?|net total|subtotal)\b/i);
+ const vat=pick(/^(?:skupaj ddv|znesek ddv|ddv skupaj|ddv|vat total)\s*[:=]?\s*(?!.*%)/i);
+ const rows=[];
+ for(const l of lines){const rr=[...l.matchAll(rateRx)];if(rr.length!==1)continue;const rate=Number(rr[0][1].replace(',','.'));const n=nums(l);if(n.length<2||n.length>3)continue;for(const base of n){if(base<=0)continue;const tax=round(base*rate/100);if(n.some(v=>close(v,tax))&&(n.length===2||n.some(v=>close(v,base+tax))))rows.push({rate,net:base,vat:tax});}}
+ const unique=[...new Map(rows.map(r=>[r.rate+':'+r.net,r])).values()];
+ if(gross.length===1&&unique.length&&new Set(unique.map(r=>r.rate)).size===unique.length&&close(unique.reduce((a,r)=>a+r.net+r.vat,0),gross[0])&&(!net.length||net.includes(round(unique.reduce((a,r)=>a+r.net,0)))))return {lines:unique,estimated:false};
+ if(rates.length!==1)return null;
+ const rate=rates[0];let base=null;
+ if(net.length===1&&gross.length===1&&close(net[0]+round(net[0]*rate/100),gross[0]))base=net[0];
+ else if(gross.length===1&&vat.length===1&&close(round((gross[0]-vat[0])*rate/100),vat[0]))base=round(gross[0]-vat[0]);
+ else if(net.length===1&&vat.length===1&&close(round(net[0]*rate/100),vat[0]))base=net[0];
+ if(base!==null&&base>0)return {lines:[{rate,net:base}],estimated:false};
+ if(gross.length===1&&!net.length&&!vat.length&&gross[0]>0){base=round(gross[0]/(1+rate/100));if(close(base+round(base*rate/100),gross[0]))return {lines:[{rate,net:base}],estimated:true};}
+ return null;
 }
 
 let invoiceOcrWorkerPromise=null;
@@ -1216,6 +1155,29 @@ async function invoiceOcrWorker(){
  }}).catch(e=>{invoiceOcrWorkerPromise=null;throw e});
  return invoiceOcrWorkerPromise;
 }
+
+function invoiceMergeScan(parts){
+ const norm=x=>x.toLowerCase().replace(/\s+/g,' ').trim();let out=[];
+ for(const part of parts){const a=part.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);let overlap=0;
+ for(let k=1;k<=Math.min(out.length,a.length);k++)if(out.slice(-k).every((x,i)=>norm(x)===norm(a[i])))overlap=k;
+ out.push(...a.slice(overlap));}return out.join('\n');
+}
+async function invoiceLongScan(){
+ if(document.getElementById('invoice-scan-overlay'))return;
+ const target=document.getElementById('invoice-ai-btn');if(!target||target.disabled&&invoicePhotoFile)return;
+ const panel=document.createElement('div');panel.id='invoice-scan-overlay';panel.style.cssText='position:fixed;inset:0;z-index:99999;background:#102033;color:white;padding:16px;overflow:auto';
+ panel.innerHTML=`<h3>Skeniraj dolg račun</h3><p>Začni na vrhu. Po vsakem zajemu počasi premakni telefon navzdol, s približno tretjino prekrivanja. Drži mirno do naslednjega zajema.</p><video autoplay muted playsinline style="width:100%;max-height:52vh;object-fit:contain;background:black"></video><p id="scan-status" role="status">Odpiram kamero …</p><button type="button" class="action-btn" id="scan-capture">Zajemi zdaj</button> <button type="button" class="action-btn" id="scan-finish">Končaj in preberi</button> <button type="button" class="action-btn" id="scan-cancel">Prekliči</button><div id="scan-thumbs" style="display:flex;gap:6px;overflow:auto;margin-top:12px"></div>`;
+ document.body.append(panel);const v=panel.querySelector('video'),status=panel.querySelector('#scan-status'),frames=[];let stream,timer,closed=false,last=null,prev=null,stable=0,busy=false;
+ const close=()=>{closed=true;clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());panel.remove();};
+ panel.querySelector('#scan-cancel').onclick=close;
+ const sample=()=>{const c=document.createElement('canvas');c.width=48;c.height=64;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(v,0,0,48,64);return x.getImageData(0,0,48,64).data;};
+ const diff=(a,b)=>{if(!a||!b)return 255;let d=0;for(let i=0;i<a.length;i+=4)d+=Math.abs(a[i]-b[i]);return d/(a.length/4);};
+ const capture=()=>{if(closed||busy||!v.videoWidth||frames.length>=24)return;busy=true;const c=document.createElement('canvas');const scale=Math.min(1,1800/v.videoWidth);c.width=Math.round(v.videoWidth*scale);c.height=Math.round(v.videoHeight*scale);c.getContext('2d').drawImage(v,0,0,c.width,c.height);last=sample();stable=0;c.toBlob(b=>{busy=false;if(closed||!b)return;frames.push(b);const im=document.createElement('img');im.style.cssText='height:80px;width:auto';const u=URL.createObjectURL(b);im.onload=()=>URL.revokeObjectURL(u);im.src=u;panel.querySelector('#scan-thumbs').append(im);status.textContent=frames.length+' zajemov. Premakni navzdol ali končaj.';},'image/jpeg',.92);};
+ panel.querySelector('#scan-capture').onclick=capture;
+ panel.querySelector('#scan-finish').onclick=async()=>{if(busy||!frames.length)return;close();if(!target.isConnected)return;target.disabled=true;const msg=document.getElementById('invoice-message');try{const worker=await invoiceOcrWorker(),parts=[];for(let i=0;i<frames.length;i++){if(!target.isConnected)return;if(msg)msg.textContent='OCR '+(i+1)+' / '+frames.length;const r=await worker.recognize(frames[i]);if(!r.data?.text?.trim())throw Error('Prazen zajem '+(i+1));parts.push(r.data.text);}if(target.isConnected)await invoiceRecognizeAI(parts);}catch(e){if(msg)msg.textContent='OCR: '+e.message;}finally{if(target.isConnected)target.disabled=!invoicePhotoFile;}};
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});if(closed){stream.getTracks().forEach(t=>t.stop());return;}v.srcObject=stream;await v.play();status.textContent='Drži mirno na vrhu računa.';timer=setInterval(()=>{if(!target.isConnected){close();return;}if(!v.videoWidth||busy)return;const a=sample();stable=diff(a,prev)<4?stable+1:0;prev=a;if(stable>=3&&diff(a,last)>12)capture();},350);}catch(e){close();alert('Kamera: '+e.message);}
+}
+
 function invoiceOcrDate(raw){
  const m=String(raw).match(/(?:datum(?: računa)?|izdano|date)\s*[:.\-]?\s*(\d{1,2})[.\/\-](\d{1,2})[.\/\-](20\d{2})/i)
    ||String(raw).match(/\b(\d{1,2})[.\/\-](\d{1,2})[.\/\-](20\d{2})\b/);
@@ -1224,15 +1186,15 @@ function invoiceOcrDate(raw){
  const dt=new Date(Date.UTC(y,mo-1,d));
  return dt.getUTCFullYear()===y&&dt.getUTCMonth()===mo-1&&dt.getUTCDate()===d?`${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`:'';
 }
-async function invoiceRecognizeAI(){
- if(!invoicePhotoFile)return alert('Najprej fotografirajte ali izberite račun.');
+async function invoiceRecognizeAI(scanTexts=null){
+ if(!invoicePhotoFile&&!scanTexts)return alert('Najprej fotografirajte ali izberite račun.');
  const msg=document.getElementById('invoice-message'),btn=document.getElementById('invoice-ai-btn');
  if(btn)btn.disabled=true;
  if(msg)msg.textContent='OCR: berem fotografijo ...';
  try{
-  const worker=await invoiceOcrWorker();
-  const {data}=await worker.recognize(invoicePhotoFile);
-  const raw=String(data?.text||'');
+  const photo=invoicePhotoFile;
+  const raw=scanTexts?invoiceMergeScan(scanTexts):String((await (await invoiceOcrWorker()).recognize(photo)).data?.text||'');
+  if(photo!==invoicePhotoFile||!btn?.isConnected)return;
   const rawEl=document.getElementById('invoice-ocr-raw');if(rawEl)rawEl.textContent=raw;
   if(!raw.trim())throw Error('Na fotografiji ni bilo mogoče prebrati besedila.');
   const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
@@ -1243,10 +1205,8 @@ async function invoiceRecognizeAI(){
   const known=lines.slice(0,8).find(l=>/^(?:MOL|INA|PETROL|OMV)(?:\s|$)/i.test(l));
   if(known)document.getElementById('invoice-party').value=known.slice(0,120);
   const amounts=sylajInvoiceAmounts(raw);
-  if(amounts&&['22','9.5','5'].includes(String(amounts.rate))){
-   invoiceLines=[{rate:String(amounts.rate),net:String(amounts.net)}];invoiceDrawLines();
-  }
-  if(msg)msg.textContent='OCR je končal. '+(amounts?'Zneski so predlagani iz preverjenega seštevka. ':'Zneski niso zanesljivo prepoznani. ')+(!numberLine?'Številko računa vnesite ročno. ':'')+'PREVERITE vsa polja in DDV pred shranjevanjem.';
+  if(amounts){invoiceLines=amounts.lines.map(l=>({rate:String(l.rate),net:l.net.toFixed(2)}));invoiceDrawLines();}
+  if(msg)msg.textContent='OCR je končal. '+(amounts?(amounts.estimated?'Zneski so izračunani iz skupnega zneska in stopnje DDV. ':'Zneski so predlagani iz preverjenega seštevka. '):'Zneski niso zanesljivo prepoznani. ')+(!numberLine?'Številko računa vnesite ročno. ':'')+'PREVERITE vsa polja in DDV pred shranjevanjem.';
  }catch(e){if(msg)msg.textContent='OCR napaka: '+(e.message||e)+'. Fotografijo lahko ponovite ali podatke vnesete ročno.';}
  finally{if(btn)btn.disabled=false;}
 }
@@ -1254,7 +1214,7 @@ async function invoiceRecognizeAI(){
 // Invoices: write real parent and VAT rows; invoice photos/OCR are not connected yet.
 function invoiceRound(n){return Math.round((n+Number.EPSILON)*100)/100;}
 function invoiceMessage(message){const el=document.getElementById('invoice-message');if(el)el.textContent=message;else alert(message);}
-function invoiceReset(){invoiceLines=[{rate:'22',net:''}];renderInvoices();}
+function invoiceReset(){invoicePhotoFile=null;if(invoicePhotoUrl)URL.revokeObjectURL(invoicePhotoUrl);invoicePhotoUrl=null;invoiceLines=[{rate:'22',net:''}];renderInvoices();}
 function invoiceLineData(){return invoiceLines.map(l=>{const osnova=invoiceRound(invoiceNum(l.net));const numeric=Number(l.rate);const stopnja=Number.isFinite(numeric)?numeric:0;const ddv=invoiceRound(osnova*stopnja/100);return {opis:null,osnova,stopnja_ddv:stopnja,ddv,skupaj:invoiceRound(osnova+ddv),ddv_obravnava:({exempt:'oprosceno',reverse:'obrnjena',outside:'ni_predmet'}[l.rate]||'obicajno')};});}
 async function invoiceSave(){
  if(!isAdmin)return invoiceMessage('Samo administrator lahko shranjuje račune.');
@@ -3122,7 +3082,9 @@ function sylajCamStop(){
   if(o){o.classList.remove('active');o.setAttribute('aria-hidden','true');}
   sylajCamCallback=null;
 }
+let sylajDocumentCamera=false;
 async function sylajOpenCamera(onCapture, opts={}){
+  sylajDocumentCamera=!!opts.document;
   if(typeof onCapture!=='function')return;
   sylajCamCallback=onCapture;
   sylajCamFacing=opts.facing||'environment';
@@ -3137,7 +3099,7 @@ async function sylajOpenCamera(onCapture, opts={}){
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('getUserMedia ni podprt');
     if(sylajCamStream){sylajCamStream.getTracks().forEach(t=>t.stop());sylajCamStream=null;video.srcObject=null;}
     const stream=await navigator.mediaDevices.getUserMedia({
-      video:{facingMode:{ideal:sylajCamFacing},width:{ideal:1920},height:{ideal:1080}},
+      video:{facingMode:{ideal:sylajCamFacing},width:{ideal:sylajDocumentCamera?3840:1920},height:{ideal:sylajDocumentCamera?2160:1080}},
       audio:false
     });
     sylajCamStream=stream;
@@ -3154,7 +3116,7 @@ function sylajCamCapture(){
   const status=document.getElementById('sylaj-cam-status');
   if(!video||!video.videoWidth){if(status)status.textContent='Kamera še ni pripravljena.';return;}
   const canvas=document.createElement('canvas');
-  const max=1600;
+  const max=sylajDocumentCamera?3200:1600;
   const scale=Math.min(1,max/Math.max(video.videoWidth,video.videoHeight));
   canvas.width=Math.round(video.videoWidth*scale);
   canvas.height=Math.round(video.videoHeight*scale);
@@ -3165,13 +3127,13 @@ function sylajCamCapture(){
     const cb=sylajCamCallback;
     sylajCamStop();
     if(cb)cb(file);
-  },'image/jpeg',0.85);
+  },'image/jpeg',sylajDocumentCamera?0.95:0.85);
 }
 async function sylajCamSwitch(){
   sylajCamFacing=sylajCamFacing==='environment'?'user':'environment';
   const cb=sylajCamCallback;
   if(sylajCamStream){sylajCamStream.getTracks().forEach(t=>t.stop());sylajCamStream=null;}
-  if(cb)await sylajOpenCamera(cb,{facing:sylajCamFacing});
+  if(cb)await sylajOpenCamera(cb,{facing:sylajCamFacing,document:sylajDocumentCamera});
 }
 document.addEventListener('DOMContentLoaded',()=>{
   document.getElementById('sylaj-cam-shot')?.addEventListener('click',sylajCamCapture);

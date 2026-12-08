@@ -2515,8 +2515,8 @@ function openHoursModal(id = null) {
       <div class="form-group"><label>${t('end')}</label><input type="time" id="m-end" value="${(rec?.konec||'15:00').toString().slice(0,5)}" /></div>
     </div>
     <div class="form-row">
-      <div class="form-group"><label>${t('lunch')} začetek</label><input type="time" id="m-lunch-start" value="${(rec?.malica_zacetek||'').toString().slice(0,5)}" /></div>
-      <div class="form-group"><label>${t('lunch')} konec</label><input type="time" id="m-lunch-end" value="${(rec?.malica_konec||'').toString().slice(0,5)}" /></div>
+      <div class="form-group"><label>${t('lunch')} začetek</label><input type="time" id="m-lunch-start" value="${(id ? (rec?.malica_zacetek||'') : '11:00').toString().slice(0,5)}" /></div>
+      <div class="form-group"><label>${t('lunch')} konec</label><input type="time" id="m-lunch-end" value="${(id ? (rec?.malica_konec||'') : '12:00').toString().slice(0,5)}" /></div>
     </div>
     <div class="form-row full"><div class="form-group"><label>${t('note')}</label><input type="text" id="m-note" ${!isAdmin ? 'required placeholder="Obvezno: kaj ste danes delali?"' : ''} value="${rec?.opomba||''}" /></div></div>
     <div class="btn-row">

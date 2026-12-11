@@ -2,7 +2,7 @@
    Online-first: never cache private Supabase data.
    Version bump forces clients to take control of the new SW.
 */
-const SW_VERSION = '2026.11.27.5';
+const SW_VERSION = '2026.12.11.1';
 
 self.addEventListener('install', event => {
   self.skipWaiting();
